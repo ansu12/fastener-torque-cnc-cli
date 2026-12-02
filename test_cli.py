@@ -7,8 +7,11 @@ from torque_cnc_cli import (
     PROOF_STRESS_MPA,
     chip_thinning_factor,
     compute_cnc_milling,
+    compute_engagement_percentage,
     compute_fastener_torque,
     compute_tap_drill,
+    convert_torque,
+    lookup_hardware,
 )
 
 
@@ -53,6 +56,18 @@ class EngineeringMathTestCase(unittest.TestCase):
         self.assertEqual(res["feed_rate_mm_min"], 3390)
         self.assertAlmostEqual(res["mrr_cm3_min"], 127.12, places=2)
         self.assertAlmostEqual(res["tangential_force_n"], 136.9, places=1)
+
+    def test_thread_engagement_converter_and_wrench_lookup(self) -> None:
+        eng = compute_engagement_percentage(10.0, 1.5, 8.5)
+        self.assertAlmostEqual(eng["thread_engagement_pct"], 92.4, places=1)
+        self.assertEqual(eng["min_depth_aluminum_mm"], 17.5)
+
+        conv = convert_torque(100.0, "ft-lbs")
+        self.assertAlmostEqual(conv["nm"], 135.582, places=2)
+
+        hw = lookup_hardware("M12")
+        self.assertEqual(hw["hex_key"], "10.0 mm")
+        self.assertEqual(hw["tap_drill"], "10.2 mm")
 
 
 if __name__ == "__main__":

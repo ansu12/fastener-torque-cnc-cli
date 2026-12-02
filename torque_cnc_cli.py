@@ -112,6 +112,72 @@ def compute_tap_drill(diameter_mm: float, pitch_mm: float, engagement_pct: float
     }
 
 
+def compute_engagement_percentage(diameter_mm: float, pitch_mm: float, drill_mm: float) -> dict:
+    """Compute actual thread engagement %% and minimum engagement depth per parent material."""
+    if diameter_mm <= 0 or pitch_mm <= 0 or drill_mm <= 0 or drill_mm >= diameter_mm:
+        raise ValueError("Invalid diameter, pitch, or drill_mm (drill must be smaller than diameter)")
+    pct = ((diameter_mm - drill_mm) / (1.08253175 * pitch_mm)) * 100.0
+    pct_clamped = round(min(100.0, max(0.0, pct)), 1)
+    return {
+        "nominal_diameter_mm": diameter_mm,
+        "pitch_mm": pitch_mm,
+        "drill_mm": drill_mm,
+        "thread_engagement_pct": pct_clamped,
+        "min_depth_steel_in_steel_mm": round(1.0 * diameter_mm, 2),
+        "min_depth_cast_iron_mm": round(1.25 * diameter_mm, 2),
+        "min_depth_aluminum_mm": round(1.75 * diameter_mm, 2),
+    }
+
+
+def convert_torque(value: float, from_unit: str) -> dict:
+    """Convert torque cleanly across N·m, ft-lbs, in-lbs, and kgf·m."""
+    if value < 0:
+        raise ValueError("Torque value cannot be negative")
+    to_nm = {
+        "nm": 1.0,
+        "ft-lbs": 1.0 / NM_TO_FT_LBS,
+        "in-lbs": 1.0 / NM_TO_IN_LBS,
+        "kgf-m": 1.0 / NM_TO_KGF_M,
+    }
+    nm = value * to_nm[from_unit]
+    return {
+        "nm": round(nm, 3),
+        "ft_lbs": round(nm * NM_TO_FT_LBS, 3),
+        "in_lbs": round(nm * NM_TO_IN_LBS, 2),
+        "kgf_m": round(nm * NM_TO_KGF_M, 4),
+    }
+
+
+# Verified against ISO 4017 / ISO 4762 / ISO 273 / ASME B18.2.1 / ASME B18.3
+FASTENER_HARDWARE_TABLE: Dict[str, dict] = {
+    "m3": {"tap_drill": "2.5 mm", "clearance_mm": 3.4, "hex_wrench": "5.5 mm", "hex_key": "2.5 mm"},
+    "m4": {"tap_drill": "3.3 mm", "clearance_mm": 4.5, "hex_wrench": "7.0 mm", "hex_key": "3.0 mm"},
+    "m5": {"tap_drill": "4.2 mm", "clearance_mm": 5.5, "hex_wrench": "8.0 mm", "hex_key": "4.0 mm"},
+    "m6": {"tap_drill": "5.0 mm", "clearance_mm": 6.6, "hex_wrench": "10.0 mm", "hex_key": "5.0 mm"},
+    "m8": {"tap_drill": "6.8 mm", "clearance_mm": 9.0, "hex_wrench": "13.0 mm", "hex_key": "6.0 mm"},
+    "m10": {"tap_drill": "8.5 mm", "clearance_mm": 11.0, "hex_wrench": "16.0 mm (DIN 17 mm)", "hex_key": "8.0 mm"},
+    "m12": {"tap_drill": "10.2 mm", "clearance_mm": 13.5, "hex_wrench": "18.0 mm (DIN 19 mm)", "hex_key": "10.0 mm"},
+    "m14": {"tap_drill": "12 mm", "clearance_mm": 15.5, "hex_wrench": "21.0 mm (DIN 22 mm)", "hex_key": "12.0 mm"},
+    "m16": {"tap_drill": "14 mm", "clearance_mm": 17.5, "hex_wrench": "24.0 mm", "hex_key": "14.0 mm"},
+    "m20": {"tap_drill": "17.5 mm", "clearance_mm": 22.0, "hex_wrench": "30.0 mm", "hex_key": "17.0 mm"},
+    "m24": {"tap_drill": "21 mm", "clearance_mm": 26.0, "hex_wrench": "36.0 mm", "hex_key": "19.0 mm"},
+    "1/4-20": {"tap_drill": "#7 (0.2010 in)", "clearance_mm": 6.756, "hex_wrench": "7/16 in (0.4375\")", "hex_key": "3/16 in (0.1875\")"},
+    "5/16-18": {"tap_drill": "F (0.2570 in)", "clearance_mm": 8.433, "hex_wrench": "1/2 in (0.5000\")", "hex_key": "1/4 in (0.2500\")"},
+    "3/8-16": {"tap_drill": "5/16 in (0.3125 in)", "clearance_mm": 10.084, "hex_wrench": "9/16 in (0.5625\")", "hex_key": "5/16 in (0.3125\")"},
+    "1/2-13": {"tap_drill": "27/64 in (0.4219 in)", "clearance_mm": 13.487, "hex_wrench": "3/4 in (0.7500\")", "hex_key": "3/8 in (0.3750\")"},
+    "3/4-10": {"tap_drill": "21/32 in (0.6562 in)", "clearance_mm": 19.837, "hex_wrench": "1-1/8 in (1.1250\")", "hex_key": "5/8 in (0.6250\")"},
+}
+
+
+def lookup_hardware(size_key: str) -> dict:
+    """Return tap drill, ISO/ASME clearance hole, hex wrench, and socket hex key sizes."""
+    normalized = size_key.strip().lower()
+    if normalized not in FASTENER_HARDWARE_TABLE:
+        supported = ", ".join(FASTENER_HARDWARE_TABLE.keys())
+        raise ValueError(f"Unsupported size '{size_key}'. Supported: {supported}")
+    return {"size": normalized, **FASTENER_HARDWARE_TABLE[normalized]}
+
+
 def chip_thinning_factor(ae_mm: float, diameter_mm: float, max_ctf: float = 4.0) -> float:
     """Compute radial chip thinning multiplier CTF for ae < 0.5 * D."""
     if ae_mm <= 0 or diameter_mm <= 0:
@@ -205,6 +271,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_cnc.add_argument("--kc", type=float, default=700.0, help="Specific cutting force kc (MPa)")
     p_cnc.add_argument("--overhang", type=float, default=35.0, help="Tool stickout L (mm)")
 
+    p_engage = sub.add_parser("engage", help="Calculate actual %% thread engagement for a measured drill bit")
+    p_engage.add_argument("--diameter", type=float, required=True, help="Nominal diameter (mm)")
+    p_engage.add_argument("--pitch", type=float, required=True, help="Thread pitch (mm)")
+    p_engage.add_argument("--drill", type=float, required=True, help="Drill diameter (mm)")
+
+    p_convert = sub.add_parser("convert", help="Convert torque between Nm, ft-lbs, in-lbs, and kgf-m")
+    p_convert.add_argument("--value", type=float, required=True, help="Torque magnitude")
+    p_convert.add_argument("--unit", choices=["nm", "ft-lbs", "in-lbs", "kgf-m"], default="nm")
+
+    p_wrench = sub.add_parser("wrench", help="Lookup bolt wrench, Allen key, tap drill & clearance size")
+    p_wrench.add_argument("size", help="e.g., m8, m12, 1/4-20, 3/8-16, 1/2-13")
+
     return parser
 
 
@@ -222,6 +300,12 @@ def main() -> int:
         )
     elif args.command == "tap":
         res = compute_tap_drill(args.diameter, args.pitch, args.engagement)
+    elif args.command == "engage":
+        res = compute_engagement_percentage(args.diameter, args.pitch, args.drill)
+    elif args.command == "convert":
+        res = convert_torque(args.value, args.unit)
+    elif args.command == "wrench":
+        res = lookup_hardware(args.size)
     else:
         res = compute_cnc_milling(
             vc_mpm=args.vc,
